@@ -1,0 +1,4 @@
+# The upstream source Etesian Keyboard is built from, at one commit. tools/fetch.sh fetches it into work/ and applies
+# patches/<name>/*.patch in order. Nothing of upstream is stored in this repository.
+# name         commit                                    url
+heliboard      0c60dffb03a4e2e7a37cb82210f5299f93c03979  https://github.com/HeliBorg/HeliBoard

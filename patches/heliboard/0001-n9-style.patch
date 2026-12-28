@@ -1,0 +1,925 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index d50a3c9..950d448 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -40,7 +40,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+         </service>
+ 
+         <service android:name=".spellcheck.AndroidSpellCheckerService"
+-                 android:label="@string/spell_checker_service_name"
++                 android:label="@string/etesian_spell_checker"
+                  android:permission="android.permission.BIND_TEXT_SERVICE"
+                  android:exported="true">
+             <intent-filter>
+@@ -79,7 +79,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
+ 
+         <activity android:name=".spellcheck.SpellCheckerSettingsActivity"
+                 android:theme="@style/platformActivityTheme"
+-                android:label="@string/spell_checker_service_name"
++                android:label="@string/etesian_spell_checker"
+                 android:exported="true">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+diff --git a/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt b/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
+index 7bb42bd..d212bd3 100644
+--- a/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
++++ b/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
+@@ -20,6 +20,7 @@ import helium314.keyboard.latin.common.ColorType
+ import helium314.keyboard.latin.common.Colors
+ import helium314.keyboard.latin.common.DefaultColors
+ import helium314.keyboard.latin.common.DynamicColors
++import helium314.keyboard.latin.common.N9Colors
+ import helium314.keyboard.latin.settings.Defaults
+ import helium314.keyboard.latin.settings.Settings
+ import helium314.keyboard.latin.utils.ResourceUtils
+@@ -47,6 +48,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+         const val STYLE_MATERIAL = "Material"
+         const val STYLE_HOLO = "Holo"
+         const val STYLE_ROUNDED = "Rounded"
++        const val STYLE_N9 = "N9" // Etesian
+ 
+         // new themes that are just colors
+         const val THEME_LIGHT = "light"
+@@ -82,7 +84,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+             if (!isNight) THEME_SAND else null,
+             THEME_VIOLETTE
+         )
+-        val STYLES = arrayOf(STYLE_MATERIAL, STYLE_HOLO, STYLE_ROUNDED)
++        val STYLES = arrayOf(STYLE_N9, STYLE_MATERIAL, STYLE_HOLO, STYLE_ROUNDED)
+ 
+         // These should be aligned with Keyboard.themeId and Keyboard.Case.keyboardTheme
+         // attributes' values in attrs.xml.
+@@ -91,6 +93,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+         private const val THEME_ID_LXX_BASE_BORDER = 2
+         private const val THEME_ID_ROUNDED_BASE = 3
+         private const val THEME_ID_ROUNDED_BASE_BORDER = 4
++        private const val THEME_ID_N9 = 5
+         private const val DEFAULT_THEME_ID = THEME_ID_LXX_BASE
+ 
+         private val KEYBOARD_THEMES = arrayOf(
+@@ -98,7 +101,8 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+             KeyboardTheme(THEME_ID_LXX_BASE, R.style.KeyboardTheme_LXX_Base),
+             KeyboardTheme(THEME_ID_LXX_BASE_BORDER, R.style.KeyboardTheme_LXX_Base_Border),
+             KeyboardTheme(THEME_ID_ROUNDED_BASE, R.style.KeyboardTheme_Rounded_Base),
+-            KeyboardTheme(THEME_ID_ROUNDED_BASE_BORDER, R.style.KeyboardTheme_Rounded_Base_Border)
++            KeyboardTheme(THEME_ID_ROUNDED_BASE_BORDER, R.style.KeyboardTheme_Rounded_Base_Border),
++            KeyboardTheme(THEME_ID_N9, R.style.KeyboardTheme_N9)
+         )
+ 
+         // named colors, with names from old settings
+@@ -119,6 +123,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+             val style = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
+             val borders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
+             val matchingId = when (style) {
++                STYLE_N9 -> THEME_ID_N9
+                 STYLE_HOLO -> THEME_ID_HOLO_BASE
+                 STYLE_ROUNDED -> if (borders) THEME_ID_ROUNDED_BASE_BORDER else THEME_ID_ROUNDED_BASE
+                 else -> if (borders) THEME_ID_LXX_BASE_BORDER else THEME_ID_LXX_BASE
+@@ -141,6 +146,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+                 prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS)
+             val themeStyle = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
+ 
++            if (themeStyle == STYLE_N9) return N9Colors(context, Settings.readUserBackgroundImage(context, isNight))
+             return getThemeColors(themeName!!, themeStyle!!, context, prefs, isNight)
+         }
+ 
+diff --git a/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java b/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
+index a236c46..d82c37e 100644
+--- a/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
++++ b/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
+@@ -6,6 +6,7 @@
+ 
+ package helium314.keyboard.keyboard;
+ 
++import static helium314.keyboard.keyboard.KeyboardTheme.STYLE_N9;
+ import static helium314.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED;
+ 
+ import android.content.Context;
+@@ -340,8 +341,10 @@ public class KeyboardView extends View {
+         params.mAnimAlpha = Constants.Color.ALPHA_OPAQUE;
+ 
+         if (!key.isSpacer()) {
+-            final Drawable background = key.selectBackgroundDrawable(
+-                    mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
++            // N9: the comma and the full stop are dark, like the letters
++            final boolean dark = isN9() && key.getCode() > Constants.CODE_SPACE && key.hasFunctionalBackground();
++            final Drawable background = key.selectBackgroundDrawable(mKeyBackground,
++                    dark ? mKeyBackground : mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
+             onDrawKeyBackground(key, canvas, background);
+         }
+         onDrawKeyTopVisuals(key, canvas, paint, params);
+@@ -369,12 +372,51 @@ public class KeyboardView extends View {
+             bgY = -padding.top;
+             bgX = -padding.left;
+         }
+-        background.setBounds(0, 0, bgWidth, bgHeight);
+         canvas.translate(bgX, bgY);
+-        background.draw(canvas);
++        if (isN9ShiftLocked(key)) {
++            // N9: caps lock turns the shift key plain white, without the lighting of the other keys
++            final Paint white = new Paint(Paint.ANTI_ALIAS_FLAG);
++            white.setColor(Color.WHITE);
++            final float r = getResources().getDimension(R.dimen.keyboard_key_corner_radius_n9);
++            canvas.drawRoundRect(0, 0, bgWidth, bgHeight, r, r, white);
++        } else {
++            background.setBounds(0, 0, bgWidth, bgHeight);
++            background.draw(canvas);
++        }
+         canvas.translate(-bgX, -bgY);
+     }
+ 
++    private boolean isN9() {
++        return STYLE_N9.equals(mColors.getThemeStyle());
++    }
++
++    /** The shift key of the N9 style while caps lock is on. */
++    private boolean isN9ShiftLocked(@NonNull final Key key) {
++        final Keyboard keyboard = getKeyboard();
++        if (keyboard == null || !key.isShift() || !isN9()) return false;
++        final KeyboardElement element = keyboard.mId.getElement();
++        return element == KeyboardElement.ALPHABET_SHIFT_LOCKED;
++    }
++
++    /** The Etesian ROM's own font where there is one, else the phone's, bold as on the N9. */
++    private static final Typeface N9_TYPEFACE =
++            Typeface.create(Typeface.create("etesian-text", Typeface.NORMAL), 700, false);
++
++    /** An N9 key's label, lit like its icons: light at the top, a white upper edge, its shadow straight down. */
++    private static void drawLitLabel(@NonNull final Canvas canvas, @NonNull final Paint paint,
++            @NonNull final String label, final float x, final float baseline, final int keyHeight) {
++        final int alpha = paint.getAlpha();
++        paint.clearShadowLayer();
++        paint.setColor(Color.WHITE);
++        paint.setAlpha(alpha);
++        canvas.drawText(label, 0, label.length(), x, baseline - 1f, paint);
++        paint.setShadowLayer(Math.max(1f, keyHeight * 0.03f), 0f, Math.max(1f, keyHeight * 0.015f), 0x59000000);
++        paint.setShader(new android.graphics.LinearGradient(0f, baseline - TypefaceUtils.getReferenceCharHeight(paint),
++                0f, baseline, new int[] { 0xFFF6F8ED, 0xFFEAE9E3, 0xFFD0C9C6 }, null, android.graphics.Shader.TileMode.CLAMP));
++        canvas.drawText(label, 0, label.length(), x, baseline, paint);
++        paint.setShader(null);
++    }
++
+     // Draw key top visuals.
+     protected void onDrawKeyTopVisuals(@NonNull final Key key, @NonNull final Canvas canvas,
+             @NonNull final Paint paint, @NonNull final KeyDrawParams params) {
+@@ -391,7 +433,7 @@ public class KeyboardView extends View {
+         float labelBaseline = centerY;
+         final String label = key.getLabel();
+         if (label != null) {
+-            paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
++            paint.setTypeface(KeyboardTypeface.resolve(label, isN9() ? N9_TYPEFACE : key.selectTypeface(params)));
+             paint.setTextSize(key.selectTextSize(params) * mFontSizeMultiplier);
+             final float labelCharHeight = TypefaceUtils.getReferenceCharHeight(paint);
+             final float labelCharWidth = TypefaceUtils.getReferenceCharWidth(paint);
+@@ -449,7 +491,11 @@ public class KeyboardView extends View {
+                 paint.clearShadowLayer();
+             }
+             blendAlpha(paint, params.mAnimAlpha);
+-            canvas.drawText(label, 0, label.length(), labelX, labelBaseline, paint);
++            if (isN9() && key.isEnabled() && !StringUtilsKt.isEmoji(label)) {
++                drawLitLabel(canvas, paint, label, labelX, labelBaseline, keyHeight);
++            } else {
++                canvas.drawText(label, 0, label.length(), labelX, labelBaseline, paint);
++            }
+             // Turn off drop shadow and reset x-scale.
+             paint.clearShadowLayer();
+             paint.setTextScaleX(1.0f);
+@@ -638,7 +684,9 @@ public class KeyboardView extends View {
+     }
+ 
+     private void setKeyIconColor(Key key, Drawable icon, Keyboard keyboard) {
+-        if (key.hasActionKeyBackground()) {
++        if (isN9ShiftLocked(key)) {
++            icon.setColorFilter(new android.graphics.PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN));
++        } else if (key.hasActionKeyBackground()) {
+             mColors.setColor(icon, ColorType.ACTION_KEY_ICON);
+         } else if (key.isShift() && keyboard != null) {
+             if (keyboard.mId.getElement().isAlphabetShifted())
+diff --git a/app/src/main/java/helium314/keyboard/keyboard/PointerTracker.java b/app/src/main/java/helium314/keyboard/keyboard/PointerTracker.java
+index 78aea9c..958bb9e 100644
+--- a/app/src/main/java/helium314/keyboard/keyboard/PointerTracker.java
++++ b/app/src/main/java/helium314/keyboard/keyboard/PointerTracker.java
+@@ -169,6 +169,9 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+     private boolean mIsAllowedDraggingFinger;
+     // true if a keyswipe gesture is enabled and warranted.
+     private boolean mKeySwipeAllowed = false;
++
++    // Etesian: this finger made the press click, so it makes the release click when it lifts, however long it was held
++    private boolean mClickedIn = false;
+     private static boolean sInKeySwipe = false;
+ 
+     // Touchpad mode for cursor control
+@@ -299,6 +302,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+         }
+         if (key.isEnabled()) {
+             final HapticEvent hapticEvent = repeatCount == 0 ? HapticEvent.KEY_PRESS : HapticEvent.KEY_REPEAT;
++            mClickedIn = true;
+             sListener.onPressKey(key.getCode(), repeatCount, getActivePointerTrackerCount(), hapticEvent);
+             final boolean keyboardLayoutHasBeenChanged = mKeyboardLayoutHasBeenChanged;
+             mKeyboardLayoutHasBeenChanged = false;
+@@ -1065,6 +1069,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+     }
+ 
+     private void onUpEventInternal(final int x, final int y, final long eventTime) {
++        if (mClickedIn) {
++            mClickedIn = false;
++            helium314.keyboard.latin.AudioAndHapticFeedbackManager.getInstance().performReleaseAudioFeedback();
++        }
+         sTimerProxy.cancelKeyTimersOf(this);
+         final boolean isInDraggingFinger = mIsInDraggingFinger;
+         final boolean isInSlidingKeyInput = mIsInSlidingKeyInput;
+@@ -1219,6 +1227,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+     }
+ 
+     private void onCancelEventInternal() {
++        mClickedIn = false; // no finger lifted: no release click
+         sTimerProxy.cancelKeyTimersOf(this);
+         setReleasedKeyGraphics(mCurrentKey, true);
+         resetKeySelectionByDraggingFinger();
+diff --git a/app/src/main/java/helium314/keyboard/latin/AudioAndHapticFeedbackManager.java b/app/src/main/java/helium314/keyboard/latin/AudioAndHapticFeedbackManager.java
+index 9c1f6aa..46b84d9 100644
+--- a/app/src/main/java/helium314/keyboard/latin/AudioAndHapticFeedbackManager.java
++++ b/app/src/main/java/helium314/keyboard/latin/AudioAndHapticFeedbackManager.java
+@@ -29,6 +29,7 @@ public final class AudioAndHapticFeedbackManager {
+ 
+     private SettingsValues mSettingsValues;
+     private boolean mSoundOn;
++    private boolean mReleaseClick;
+     private boolean mDoNotDisturb;
+ 
+     private static final AudioAndHapticFeedbackManager sInstance =
+@@ -48,6 +49,8 @@ public final class AudioAndHapticFeedbackManager {
+ 
+     private void initInternal(final Context context) {
+         mAudioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
++        mReleaseClick = android.provider.Settings.Secure.getString(
++                context.getContentResolver(), "etesian_bottom_bar") != null; // written by the Etesian ROM only
+         mVibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+     }
+ 
+@@ -98,6 +101,17 @@ public final class AudioAndHapticFeedbackManager {
+         mAudioManager.playSoundEffect(sound, mSettingsValues.mKeypressSoundVolume);
+     }
+ 
++    /**
++     * Etesian: the N9's keys click when released too. The Etesian ROM has that sound in the place of
++     * FX_KEYPRESS_INVALID; on other phones that is a warning sound, so nothing is played there.
++     */
++    public void performReleaseAudioFeedback() {
++        if (mAudioManager == null || !mSoundOn || !mReleaseClick) {
++            return;
++        }
++        mAudioManager.playSoundEffect(AudioManager.FX_KEYPRESS_INVALID, mSettingsValues.mKeypressSoundVolume);
++    }
++
+     public void performHapticFeedback(final View viewToPerformHapticFeedbackOn, final HapticEvent hapticEvent) {
+         if (!mSettingsValues.mVibrateOn || (mDoNotDisturb && !mSettingsValues.mVibrateInDndMode)) {
+             return;
+diff --git a/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt b/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt
+new file mode 100644
+index 0000000..992f2b8
+--- /dev/null
++++ b/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt
+@@ -0,0 +1,118 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++package helium314.keyboard.latin.common
++
++import android.content.Context
++import android.content.res.ColorStateList
++import android.content.res.TypedArray
++import android.graphics.Color
++import android.graphics.PorterDuff
++import android.graphics.PorterDuffColorFilter
++import android.graphics.drawable.Drawable
++import android.view.View
++import android.widget.ImageView
++import androidx.core.graphics.drawable.toBitmap
++import androidx.core.graphics.drawable.toDrawable
++import helium314.keyboard.keyboard.KeyboardTheme
++import helium314.keyboard.latin.R
++import helium314.keyboard.latin.common.ColorType.*
++
++/**
++ * Etesian: the Nokia N9's keyboard. Its keys are lit (a gradient and a rim), so they are drawables of their own
++ * (btn_keyboard_*_n9) that are shown as they are, where the other styles tint one plain shape. The strip above the
++ * keys is white with dark words, everything else light on black.
++ */
++class N9Colors(context: Context, private var picture: Drawable? = null) : Colors {
++    override val themeStyle = KeyboardTheme.STYLE_N9
++    override val hasKeyBorders = true
++
++    private val accent = context.getColor(R.color.highlight_color_n9)
++    private val background = context.getColor(R.color.keyboard_background_n9)
++    private val strip = context.getColor(R.color.suggestion_strip_background_n9)
++    private val word = context.getColor(R.color.suggested_word_color_n9)
++    private val typed = context.getColor(R.color.typed_word_color_n9)
++    private val panel = context.getColor(R.color.more_keys_background_n9)
++    private val functional = context.getColor(R.color.key_functional_background_bottom_n9)
++    private val key = context.getColor(R.color.key_background_bottom_n9)
++    private val stripPressed = 0xFFDDDDDD.toInt()
++    private var pictureReady = false
++
++    override fun get(color: ColorType): Int = when (color) {
++        TOOL_BAR_KEY_ENABLED_BACKGROUND, EMOJI_CATEGORY_SELECTED, CLIPBOARD_PIN, GESTURE_TRAIL -> accent
++        STRIP_BACKGROUND -> strip
++        TOOL_BAR_EXPAND_KEY_BACKGROUND, CLIPBOARD_SUGGESTION_BACKGROUND -> stripPressed
++        SUGGESTION_AUTO_CORRECT -> Color.BLACK
++        SUGGESTION_TYPED_WORD, SUGGESTION_VALID_WORD, TOOL_BAR_KEY, TOOL_BAR_EXPAND_KEY, REMOVE_SUGGESTION_ICON,
++            CLIPBOARD_SUGGESTION_ICON -> typed
++        SUGGESTED_WORD -> word
++        KEY_HINT_TEXT, SPACE_BAR_TEXT -> 0x80FFFFFF.toInt()
++        KEY_BACKGROUND, SPACE_BAR_BACKGROUND -> key
++        FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND, EMOJI_SEARCH_BACKGROUND, ACTION_KEY_POPUP_KEYS_BACKGROUND -> functional
++        AUTOFILL_BACKGROUND_CHIP, GESTURE_PREVIEW, KEY_PREVIEW_BACKGROUND, POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND,
++            MORE_SUGGESTIONS_WORD_BACKGROUND -> panel
++        MAIN_BACKGROUND, NAVIGATION_BAR -> background
++        ACTION_KEY_ICON, EMOJI_CATEGORY, EMOJI_KEY_TEXT, EMOJI_SEARCH_TEXT, FUNCTIONAL_KEY_TEXT, KEY_ICON, KEY_TEXT,
++            KEY_PREVIEW_TEXT, MORE_SUGGESTIONS_HINT, POPUP_KEY_TEXT, POPUP_KEY_ICON, SHIFT_KEY_ICON,
++            ONE_HANDED_MODE_BUTTON -> Color.WHITE
++    }
++
++    /** Whether [color] is drawn by an N9 drawable that has its own colours. */
++    private fun isLit(color: ColorType) = when (color) {
++        KEY_BACKGROUND, FUNCTIONAL_KEY_BACKGROUND, SPACE_BAR_BACKGROUND, ACTION_KEY_BACKGROUND, POPUP_KEYS_BACKGROUND,
++            ACTION_KEY_POPUP_KEYS_BACKGROUND, KEY_PREVIEW_BACKGROUND -> true
++        else -> false
++    }
++
++    override fun selectAndColorDrawable(attr: TypedArray, color: ColorType): Drawable {
++        val which = when (color) {
++            FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND -> R.styleable.KeyboardView_functionalKeyBackground
++            SPACE_BAR_BACKGROUND -> R.styleable.KeyboardView_spacebarBackground
++            else -> R.styleable.KeyboardView_keyBackground
++        }
++        val drawable = (attr.getDrawable(which) ?: attr.getDrawable(R.styleable.KeyboardView_keyBackground)!!).mutate()
++        setColor(drawable, color)
++        return drawable
++    }
++
++    override fun setColor(drawable: Drawable, color: ColorType) {
++        when (color) {
++            STRIP_BACKGROUND -> states(drawable, android.R.attr.state_pressed, stripPressed, strip)
++            MORE_SUGGESTIONS_WORD_BACKGROUND -> states(drawable, android.R.attr.state_pressed, functional, panel)
++            TOOL_BAR_KEY -> states(drawable, android.R.attr.state_activated, typed, 0xFFAAAAAA.toInt()) // activated: can be used
++            else -> if (isLit(color)) {
++                drawable.setTintList(null)
++                drawable.clearColorFilter()
++            } else {
++                drawable.colorFilter = filter(get(color))
++            }
++        }
++    }
++
++    private fun states(drawable: Drawable, state: Int, on: Int, off: Int) {
++        drawable.setTintMode(PorterDuff.Mode.MULTIPLY)
++        drawable.setTintList(ColorStateList(arrayOf(intArrayOf(state), intArrayOf(-state)), intArrayOf(on, off)))
++    }
++
++    private fun filter(color: Int) = PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY)
++
++    override fun setColor(view: ImageView, color: ColorType) {
++        if (color == TOOL_BAR_KEY) setColor(view.drawable, color)
++        else view.colorFilter = filter(get(color))
++    }
++
++    override fun setBackground(view: View, color: ColorType) {
++        if (view.background == null) view.setBackgroundColor(Color.WHITE) // white, for the filters to work on
++        val behind = picture
++        if (color == MAIN_BACKGROUND && behind != null) {
++            if (!pictureReady) {
++                picture = behind.toBitmap(view.width, view.height).toDrawable(view.context.resources)
++                pictureReady = true
++            }
++            view.background = picture
++        } else if (color == ONE_HANDED_MODE_BUTTON) {
++            view.background.colorFilter = filter(background)
++        } else {
++            setColor(view.background, color)
++        }
++    }
++}
+diff --git a/app/src/main/java/helium314/keyboard/latin/settings/Defaults.kt b/app/src/main/java/helium314/keyboard/latin/settings/Defaults.kt
+index b5fd76e..fbea2b4 100644
+--- a/app/src/main/java/helium314/keyboard/latin/settings/Defaults.kt
++++ b/app/src/main/java/helium314/keyboard/latin/settings/Defaults.kt
+@@ -44,12 +44,12 @@ object Defaults {
+     }
+ 
+     private const val DEFAULT_SIZE_SCALE = 1.0f // 100%
+-    const val PREF_THEME_STYLE = KeyboardTheme.STYLE_MATERIAL
++    const val PREF_THEME_STYLE = KeyboardTheme.STYLE_N9
+     fun PREF_ICON_STYLE(prefs: SharedPreferences) = prefs.getString(Settings.PREF_THEME_STYLE, PREF_THEME_STYLE)!!
+     const val PREF_ACCENT_SHIFTED_ICON = false
+     const val PREF_THEME_COLORS = KeyboardTheme.THEME_LIGHT
+     const val PREF_THEME_COLORS_NIGHT = KeyboardTheme.THEME_DARK
+-    const val PREF_THEME_KEY_BORDERS = false
++    const val PREF_THEME_KEY_BORDERS = true
+     @JvmField
+     val PREF_THEME_DAY_NIGHT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+     const val PREF_CUSTOM_ICON_NAMES = ""
+@@ -57,7 +57,7 @@ object Defaults {
+     const val PREF_AUTO_CAP = true
+     const val PREF_VIBRATE_ON = false
+     const val PREF_VIBRATE_IN_DND_MODE = false
+-    const val PREF_SOUND_ON = false
++    const val PREF_SOUND_ON = true
+     const val PREF_SUGGEST_EMOJIS = true
+     const val PREF_INLINE_EMOJI_SEARCH = true
+     const val PREF_SHOW_EMOJI_DESCRIPTIONS = true
+@@ -76,7 +76,7 @@ object Defaults {
+     const val PREF_KEY_USE_PERSONALIZED_DICTS = true
+     const val PREF_KEY_USE_DOUBLE_SPACE_PERIOD = true
+     const val PREF_BLOCK_POTENTIALLY_OFFENSIVE = true
+-    const val PREF_SHOW_LANGUAGE_SWITCH_KEY = false
++    const val PREF_SHOW_LANGUAGE_SWITCH_KEY = true
+     const val PREF_LANGUAGE_SWITCH_KEY = "internal"
+     const val PREF_SHOW_EMOJI_KEY = false
+     const val PREF_SHOW_DPAD_KEY = true
+@@ -150,7 +150,7 @@ object Defaults {
+     const val PREF_LOCALIZED_NUMBER_ROW = true
+     const val PREF_SHOW_NUMBER_ROW_HINTS = false
+     const val PREF_CUSTOM_CURRENCY_KEY = ""
+-    const val PREF_SHOW_HINTS = true
++    const val PREF_SHOW_HINTS = false
+     const val PREF_POPUP_KEYS_ORDER = POPUP_KEYS_ORDER_DEFAULT
+     const val PREF_POPUP_KEYS_HINT_ORDER = POPUP_KEYS_LABEL_DEFAULT
+     const val PREF_SHOW_POPUP_HINTS = false
+diff --git a/app/src/main/java/helium314/keyboard/settings/SettingsActivity.kt b/app/src/main/java/helium314/keyboard/settings/SettingsActivity.kt
+index 7953f04..a585aed 100644
+--- a/app/src/main/java/helium314/keyboard/settings/SettingsActivity.kt
++++ b/app/src/main/java/helium314/keyboard/settings/SettingsActivity.kt
+@@ -105,7 +105,7 @@ open class SettingsActivity : ComponentActivity(), SharedPreferences.OnSharedPre
+                         Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                             Column(Modifier.padding(innerPadding)) {
+                                 TopAppBar(
+-                                    title = { Text(stringResource(R.string.android_spell_checker_settings)) },
++                                    title = { Text(stringResource(R.string.etesian_spell_checker)) },
+                                     windowInsets = WindowInsets(0),
+                                     navigationIcon = {
+                                         BackButton { this@SettingsActivity.finish() }
+diff --git a/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt b/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
+index beb762f..1ac6b78 100644
+--- a/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
++++ b/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
+@@ -56,17 +56,19 @@ fun AppearanceScreen(
+     if ((b?.value ?: 0) < 0)
+         Log.v("irrelevant", "stupid way to trigger recomposition on preference change")
+     val dayNightMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && prefs.getBoolean(Settings.PREF_THEME_DAY_NIGHT, Defaults.PREF_THEME_DAY_NIGHT)
++    // Etesian: the N9 style has its own colours and keys
++    val n9 = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE) == KeyboardTheme.STYLE_N9
+     val items = listOf(
+         R.string.settings_screen_theme,
+         Settings.PREF_THEME_STYLE,
+         Settings.PREF_ICON_STYLE,
+-        Settings.PREF_ACCENT_SHIFTED_ICON,
++        if (n9) null else Settings.PREF_ACCENT_SHIFTED_ICON,
+         Settings.PREF_CUSTOM_ICON_NAMES,
+-        Settings.PREF_THEME_KEY_BORDERS,
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
++        if (n9) null else Settings.PREF_THEME_KEY_BORDERS,
++        if (!n9 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+             Settings.PREF_THEME_DAY_NIGHT else null,
+-        Settings.PREF_THEME_COLORS,
+-        if (dayNightMode) Settings.PREF_THEME_COLORS_NIGHT else null,
++        if (n9) null else Settings.PREF_THEME_COLORS,
++        if (dayNightMode && !n9) Settings.PREF_THEME_COLORS_NIGHT else null,
+         Settings.PREF_NAVBAR_COLOR,
+         SettingsWithoutKey.BACKGROUND_IMAGE,
+         SettingsWithoutKey.BACKGROUND_IMAGE_LANDSCAPE,
+@@ -78,7 +80,7 @@ fun AppearanceScreen(
+             || prefs.getBoolean(Settings.PREF_ENABLE_SPLIT_KEYBOARD_FOLDED_LANDSCAPE, Defaults.PREF_ENABLE_SPLIT_KEYBOARD)
+             )
+             Settings.PREF_SPLIT_SPACER_SCALE_PREFIX else null,
+-        if (prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS))
++        if (n9 || prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS))
+             Settings.PREF_KEY_GAP_SCALE_PREFIX else null,
+         Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX,
+         Settings.PREF_BOTTOM_ROW_SCALE_PREFIX,
+diff --git a/app/src/main/java/helium314/keyboard/settings/screens/MainSettingsScreen.kt b/app/src/main/java/helium314/keyboard/settings/screens/MainSettingsScreen.kt
+index 3e9b49c..6d210db 100644
+--- a/app/src/main/java/helium314/keyboard/settings/screens/MainSettingsScreen.kt
++++ b/app/src/main/java/helium314/keyboard/settings/screens/MainSettingsScreen.kt
+@@ -46,7 +46,7 @@ fun MainSettingsScreen(
+ ) {
+     SearchSettingsScreen(
+         onClickBack = onClickBack,
+-        title = stringResource(R.string.ime_settings),
++        title = stringResource(R.string.etesian_settings_title),
+         settings = emptyList(),
+     ) {
+         val enabledSubtypes = SubtypeSettings.getEnabledSubtypes(true)
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_functional_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_functional_n9.xml
+new file mode 100644
+index 0000000..1bc4fe8
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_functional_n9.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<selector xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_pressed_n9" />
++    <item android:drawable="@drawable/btn_keyboard_key_functional_normal_n9" />
++</selector>
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_functional_normal_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_functional_normal_n9.xml
+new file mode 100644
+index 0000000..492e909
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_functional_normal_n9.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<!-- Rounded key with a 1dp lighter top edge over a vertical gradient. -->
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape>
++            <solid android:color="@color/key_functional_edge_n9"/>
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++    <item android:top="1.5dp">
++        <shape>
++            <gradient
++                android:angle="270"
++                android:startColor="@color/key_functional_background_top_n9"
++                android:centerColor="@color/key_functional_background_bottom_n9"
++                android:centerY="0.72"
++                android:endColor="@color/key_functional_background_bottom_n9" />
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_functional_pressed_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_functional_pressed_n9.xml
+new file mode 100644
+index 0000000..ded77af
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_functional_pressed_n9.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<!-- Rounded key with a 1dp lighter top edge over a vertical gradient. -->
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape>
++            <solid android:color="@color/key_functional_edge_pressed_n9"/>
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++    <item android:top="1.5dp">
++        <shape>
++            <gradient
++                android:angle="270"
++                android:startColor="@color/key_functional_background_pressed_top_n9"
++                android:centerColor="@color/key_functional_background_pressed_bottom_n9"
++                android:centerY="0.72"
++                android:endColor="@color/key_functional_background_pressed_bottom_n9" />
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_n9.xml
+new file mode 100644
+index 0000000..3d56bbf
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_n9.xml
+@@ -0,0 +1,33 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<selector xmlns:android="http://schemas.android.com/apk/res/android">
++    <!-- Action keys. N9 draws them like the other functional keys. -->
++    <item android:state_active="true" android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_pressed_n9" />
++    <item android:state_active="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_normal_n9" />
++
++    <!-- Toggle keys. Use checkable/checked state. -->
++    <item android:state_checkable="true" android:state_checked="true" android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_pressed_n9" />
++    <item android:state_checkable="true" android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_pressed_n9" />
++    <item android:state_checkable="true" android:state_checked="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_pressed_n9" />
++    <item android:state_checkable="true"
++          android:drawable="@drawable/btn_keyboard_key_functional_normal_n9" />
++
++    <!-- Empty background keys. -->
++    <item android:state_empty="true" android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_pressed_n9" />
++    <item android:state_empty="true"
++          android:drawable="@android:color/transparent" />
++
++    <!-- Normal keys. -->
++    <item android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_pressed_n9" />
++    <item android:drawable="@drawable/btn_keyboard_key_normal_n9" />
++</selector>
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_normal_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_normal_n9.xml
+new file mode 100644
+index 0000000..eae43d7
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_normal_n9.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<!-- Rounded key with a 1dp lighter top edge over a vertical gradient. -->
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape>
++            <solid android:color="@color/key_edge_n9"/>
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++    <item android:top="1.5dp">
++        <shape>
++            <gradient
++                android:angle="270"
++                android:startColor="@color/key_background_top_n9"
++                android:centerColor="@color/key_background_bottom_n9"
++                android:centerY="0.72"
++                android:endColor="@color/key_background_bottom_n9" />
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/app/src/main/res/drawable/btn_keyboard_key_pressed_n9.xml b/app/src/main/res/drawable/btn_keyboard_key_pressed_n9.xml
+new file mode 100644
+index 0000000..66e8cea
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_key_pressed_n9.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<!-- Rounded key with a 1dp lighter top edge over a vertical gradient. -->
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape>
++            <solid android:color="@color/key_edge_pressed_n9"/>
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++    <item android:top="1.5dp">
++        <shape>
++            <gradient
++                android:angle="270"
++                android:startColor="@color/key_background_pressed_top_n9"
++                android:centerColor="@color/key_background_pressed_bottom_n9"
++                android:centerY="0.72"
++                android:endColor="@color/key_background_pressed_bottom_n9" />
++            <corners android:radius="@dimen/keyboard_key_corner_radius_n9" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/app/src/main/res/drawable/btn_keyboard_spacebar_n9.xml b/app/src/main/res/drawable/btn_keyboard_spacebar_n9.xml
+new file mode 100644
+index 0000000..8dac444
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_keyboard_spacebar_n9.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<!-- The space bar looks like a letter key. -->
++<selector xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:state_pressed="true"
++          android:drawable="@drawable/btn_keyboard_key_pressed_n9" />
++    <item android:drawable="@drawable/btn_keyboard_key_normal_n9" />
++</selector>
+diff --git a/app/src/main/res/drawable/btn_suggestion_n9.xml b/app/src/main/res/drawable/btn_suggestion_n9.xml
+new file mode 100644
+index 0000000..cef90f7
+--- /dev/null
++++ b/app/src/main/res/drawable/btn_suggestion_n9.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<selector xmlns:android="http://schemas.android.com/apk/res/android">
++    <item
++        android:state_pressed="true"
++        android:drawable="@color/suggested_word_background_selected_n9" />
++</selector>
+diff --git a/app/src/main/res/drawable/keyboard_key_feedback_n9.xml b/app/src/main/res/drawable/keyboard_key_feedback_n9.xml
+new file mode 100644
+index 0000000..0211b39
+--- /dev/null
++++ b/app/src/main/res/drawable/keyboard_key_feedback_n9.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <solid android:color="@color/key_preview_background_n9"/>
++    <corners android:radius="@dimen/keyboard_key_preview_corner_radius_n9" />
++    <size
++        android:width="40dp"
++        android:height="1dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/keyboard_more_keys_background_n9.xml b/app/src/main/res/drawable/keyboard_more_keys_background_n9.xml
+new file mode 100644
+index 0000000..d934e67
+--- /dev/null
++++ b/app/src/main/res/drawable/keyboard_more_keys_background_n9.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <solid android:color="@color/more_keys_background_n9"/>
++    <corners android:radius="@dimen/keyboard_key_preview_corner_radius_n9" />
++</shape>
+diff --git a/app/src/main/res/values/attrs.xml b/app/src/main/res/values/attrs.xml
+index 341691b..110255a 100644
+--- a/app/src/main/res/values/attrs.xml
++++ b/app/src/main/res/values/attrs.xml
+@@ -196,6 +196,7 @@
+             <enum name="LXXBaseBorder" value="2" />
+             <enum name="RoundedBase" value="3" />
+             <enum name="RoundedBaseBorder" value="4" />
++            <enum name="N9" value="5" />
+         </attr>
+         <!-- Touch position correction -->
+         <attr name="touchPositionCorrectionData" format="reference" />
+@@ -349,6 +350,7 @@
+             <enum name="LXXBaseBorder" value="2" />
+             <enum name="RoundedBase" value="3" />
+             <enum name="RoundedBaseBorder" value="4" />
++            <enum name="N9" value="5" />
+         </attr>
+         <attr name="navigateNext" format="boolean" />
+         <attr name="navigatePrevious" format="boolean" />
+diff --git a/app/src/main/res/values/colors-n9.xml b/app/src/main/res/values/colors-n9.xml
+new file mode 100644
+index 0000000..316e5b4
+--- /dev/null
++++ b/app/src/main/res/values/colors-n9.xml
+@@ -0,0 +1,43 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<resources>
++    <!-- Keys are lit like the icons (Etesian-design docs/06b-icon-lighting.md): a lighter top rim, the gradient
++         lighter at the top and flat below 72%. Pressed keys sink in: darker, the gradient turned over, the rim
++         in shadow. -->
++    <color name="key_shift_locked_n9">#FFFFFF</color>
++    <!-- Color resources for N9 theme (MeeGo Etesian look: black background, dark
++         gradient letter keys, lighter grey functional keys, white bold labels) -->
++    <color name="keyboard_background_n9">#000000</color>
++    <color name="key_edge_n9">#484848</color>
++    <color name="key_background_top_n9">#333333</color>
++    <color name="key_background_bottom_n9">#141414</color>
++    <color name="key_edge_pressed_n9">#050505</color>
++    <color name="key_background_pressed_top_n9">#0B0B0B</color>
++    <color name="key_background_pressed_bottom_n9">#1A1A1A</color>
++    <color name="key_functional_edge_n9">#707070</color>
++    <color name="key_functional_background_top_n9">#5C5C5C</color>
++    <color name="key_functional_background_bottom_n9">#3B3B3B</color>
++    <color name="key_functional_edge_pressed_n9">#151515</color>
++    <color name="key_functional_background_pressed_top_n9">#1F1F1F</color>
++    <color name="key_functional_background_pressed_bottom_n9">#303030</color>
++    <color name="key_preview_background_n9">#3A3A3A</color>
++    <color name="more_keys_background_n9">#2A2A2A</color>
++    <color name="icon_color_n9">#FFFFFF</color>
++    <color name="key_text_color_n9">#FFFFFF</color>
++    <color name="key_text_inactive_color_n9">#80FFFFFF</color>
++    <color name="highlight_color_n9">#F26B1D</color>
++    <color name="auto_correct_color_n9">#000000</color>
++    <color name="typed_word_color_n9">#333333</color>
++    <color name="suggested_word_color_n9">#555555</color>
++    <color name="gesture_trail_color_n9">#F26B1D</color>
++    <color name="sliding_key_input_preview_color_n9">#B3F26B1D</color>
++    <color name="gesture_floating_preview_color_n9">#E63A3A3A</color>
++    <color name="emoji_tab_page_indicator_background_n9">#111111</color>
++    <color name="suggested_word_background_selected_n9">#22000000</color>
++    <!-- N9 white strip on top of the keys (suggestions, counter, Send) -->
++    <color name="suggestion_strip_background_n9">#FFFFFF</color>
++    <color name="suggestion_strip_text_n9">#333333</color>
++</resources>
+diff --git a/app/src/main/res/values/donottranslate.xml b/app/src/main/res/values/donottranslate.xml
+index 5a7f4e5..3a410c1 100644
+--- a/app/src/main/res/values/donottranslate.xml
++++ b/app/src/main/res/values/donottranslate.xml
+@@ -70,7 +70,10 @@
+     <!-- Description for Hebrew 2 subtype. -->
+     <string name="subtype_hebrew_1452_2" translatable="false">%s (1452-2)</string>
+ 
+-    <string name="english_ime_name" translatable="false">HeliBoard</string>
++    <string name="english_ime_name" translatable="false">Etesian Keyboard</string>
++    <!-- Etesian: the names upstream's translations have with its own name in them -->
++    <string name="etesian_settings_title" translatable="false">Keyboard</string>
++    <string name="etesian_spell_checker" translatable="false">Etesian spell checker</string>
+     <!-- App slogan-->
+     <string name="app_slogan" translatable="false">100% FOSS keyboard, based on AOSP.</string>
+ 
+diff --git a/app/src/main/res/values/themes-n9-dimens.xml b/app/src/main/res/values/themes-n9-dimens.xml
+new file mode 100644
+index 0000000..597e1bc
+--- /dev/null
++++ b/app/src/main/res/values/themes-n9-dimens.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-FileCopyrightText: The LineageOS Project
++    SPDX-License-Identifier: Apache-2.0
++-->
++<resources>
++    <dimen name="keyboard_key_corner_radius_n9">5dp</dimen>
++    <dimen name="keyboard_key_preview_corner_radius_n9">8dp</dimen>
++</resources>
+diff --git a/app/src/main/res/values/themes-n9.xml b/app/src/main/res/values/themes-n9.xml
+new file mode 100644
+index 0000000..7f841c4
+--- /dev/null
++++ b/app/src/main/res/values/themes-n9.xml
+@@ -0,0 +1,50 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
++    Etesian: the Nokia N9 look. The keys' drawables have their own colours (see N9Colors).
++-->
++<resources xmlns:android="http://schemas.android.com/apk/res/android">
++    <style name="KeyboardTheme.N9" parent="KeyboardTheme.LXX_Base_Border">
++        <item name="keyboardStyle">@style/Keyboard.N9</item>
++        <item name="keyboardViewStyle">@style/KeyboardView.N9</item>
++        <item name="mainKeyboardViewStyle">@style/MainKeyboardView.N9</item>
++        <item name="emojiPalettesViewStyle">@style/EmojiPalettesView.N9</item>
++        <item name="clipboardHistoryViewStyle">@style/ClipboardHistoryView.N9</item>
++        <item name="popupKeysKeyboardViewStyle">@style/PopupKeysKeyboardView.N9</item>
++        <item name="popupKeysKeyboardViewForActionStyle">@style/PopupKeysKeyboardView.N9.Action</item>
++    </style>
++    <style name="Keyboard.N9" parent="Keyboard">
++        <item name="themeId">N9</item>
++    </style>
++    <style name="KeyboardView.N9" parent="KeyboardView.LXX_Base_Border">
++        <item name="keyBackground">@drawable/btn_keyboard_key_n9</item>
++        <item name="functionalKeyBackground">@drawable/btn_keyboard_key_functional_n9</item>
++        <item name="spacebarBackground">@drawable/btn_keyboard_spacebar_n9</item>
++    </style>
++    <style name="MainKeyboardView.N9" parent="MainKeyboardView.LXX_Base_Border">
++        <item name="keyBackground">@drawable/btn_keyboard_key_n9</item>
++        <item name="functionalKeyBackground">@drawable/btn_keyboard_key_functional_n9</item>
++        <item name="spacebarBackground">@drawable/btn_keyboard_spacebar_n9</item>
++        <item name="keyPreviewBackground">@drawable/keyboard_key_feedback_n9</item>
++    </style>
++    <style name="EmojiPalettesView.N9" parent="EmojiPalettesView.LXX_Base_Border">
++        <item name="keyBackground">@drawable/btn_keyboard_key_n9</item>
++        <item name="functionalKeyBackground">@drawable/btn_keyboard_key_functional_n9</item>
++        <item name="spacebarBackground">@drawable/btn_keyboard_spacebar_n9</item>
++    </style>
++    <style name="ClipboardHistoryView.N9" parent="ClipboardHistoryView.LXX_Base_Border">
++        <item name="keyBackground">@drawable/btn_keyboard_key_n9</item>
++        <item name="functionalKeyBackground">@drawable/btn_keyboard_key_functional_n9</item>
++        <item name="spacebarBackground">@drawable/btn_keyboard_spacebar_n9</item>
++    </style>
++    <style name="PopupKeysKeyboardView.N9" parent="PopupKeysKeyboardView.LXX_Base_Border">
++        <item name="android:background">@drawable/keyboard_more_keys_background_n9</item>
++        <item name="keyBackground">@drawable/btn_keyboard_key_n9</item>
++        <item name="divider">@null</item>
++    </style>
++    <style name="PopupKeysKeyboardView.N9.Action">
++        <item name="android:background">@android:color/transparent</item>
++        <item name="keyBackground">@drawable/btn_keyboard_key_functional_n9</item>
++        <item name="keyLabelFlags">keepBackgroundAspectRatio</item>
++    </style>
++</resources>
+diff --git a/app/src/main/res/xml/spellchecker.xml b/app/src/main/res/xml/spellchecker.xml
+index 4d5de93..a9565cd 100644
+--- a/app/src/main/res/xml/spellchecker.xml
++++ b/app/src/main/res/xml/spellchecker.xml
+@@ -9,7 +9,7 @@
+      for the spell checker -->
+ 
+ <spell-checker xmlns:android="http://schemas.android.com/apk/res/android"
+-        android:label="@string/spell_checker_service_name"
++        android:label="@string/etesian_spell_checker"
+         android:settingsActivity="helium314.keyboard.latin.spellcheck.SpellCheckerSettingsActivity">
+     <subtype
+         android:label="@string/subtype_generic"

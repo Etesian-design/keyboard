@@ -1,0 +1,19 @@
+Etesian Keyboard
+Etesian, founded by Kyriakos Bompotis.
+
+The build files, scripts and documentation of this repository are licensed under the GNU Affero General Public
+License, version 3 only (AGPL-3.0-only, LICENSE), with the additional terms in ADDITIONAL-TERMS.md (section 7(b)
+attribution, section 7(e) names and logos, the Phorepoc exception).
+
+The keyboard is HeliBoard (https://github.com/HeliBorg/HeliBoard), changed by Etesian. It is not made or supported by
+the HeliBoard project. HeliBoard is a fork of OpenBoard and of the Android Open Source Project's keyboard.
+
+Under their own licences:
+- patches/: changes to HeliBoard, under its licence (GPL-3.0-only; parts Apache-2.0). The key drawings and colours of
+  the N9 style come from Etesian's changes to LineageOS's keyboard (Apache-2.0);
+- the app that is built: GPL-3.0-only as a whole, with parts under Apache-2.0;
+- the app icon: HeliBoard's, CC BY-SA 4.0;
+- the Gradle wrapper (gradlew, gradlew.bat, gradle/wrapper; Apache-2.0).
+
+HeliBoard is fetched at build time and is not stored here (upstream.lock names the commit).
+No Nokia fonts, icons, wallpapers or sounds are included.
