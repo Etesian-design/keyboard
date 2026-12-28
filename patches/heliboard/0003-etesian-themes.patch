@@ -1,0 +1,661 @@
+diff --git a/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt b/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
+index d212bd3..2715390 100644
+--- a/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
++++ b/app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt
+@@ -21,6 +21,7 @@ import helium314.keyboard.latin.common.Colors
+ import helium314.keyboard.latin.common.DefaultColors
+ import helium314.keyboard.latin.common.DynamicColors
+ import helium314.keyboard.latin.common.N9Colors
++import helium314.keyboard.latin.common.N9Theme
+ import helium314.keyboard.latin.settings.Defaults
+ import helium314.keyboard.latin.settings.Settings
+ import helium314.keyboard.latin.utils.ResourceUtils
+@@ -146,7 +147,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
+                 prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS)
+             val themeStyle = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)
+ 
+-            if (themeStyle == STYLE_N9) return N9Colors(context, Settings.readUserBackgroundImage(context, isNight))
++            if (themeStyle == STYLE_N9) return N9Colors(context, N9Theme.chosen(prefs, isNight), Settings.readUserBackgroundImage(context, isNight))
+             return getThemeColors(themeName!!, themeStyle!!, context, prefs, isNight)
+         }
+ 
+diff --git a/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java b/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
+index d82c37e..bb7b4e7 100644
+--- a/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
++++ b/app/src/main/java/helium314/keyboard/keyboard/KeyboardView.java
+@@ -342,7 +342,7 @@ public class KeyboardView extends View {
+ 
+         if (!key.isSpacer()) {
+             // N9: the comma and the full stop are dark, like the letters
+-            final boolean dark = isN9() && key.getCode() > Constants.CODE_SPACE && key.hasFunctionalBackground();
++            final boolean dark = isN9() && key.hasFunctionalBackground() && !isN9Grey(key);
+             final Drawable background = key.selectBackgroundDrawable(mKeyBackground,
+                     dark ? mKeyBackground : mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
+             onDrawKeyBackground(key, canvas, background);
+@@ -376,7 +376,7 @@ public class KeyboardView extends View {
+         if (isN9ShiftLocked(key)) {
+             // N9: caps lock turns the shift key plain white, without the lighting of the other keys
+             final Paint white = new Paint(Paint.ANTI_ALIAS_FLAG);
+-            white.setColor(Color.WHITE);
++            white.setColor(n9Theme().isLight() ? n9Theme().getAccent() : Color.WHITE);
+             final float r = getResources().getDimension(R.dimen.keyboard_key_corner_radius_n9);
+             canvas.drawRoundRect(0, 0, bgWidth, bgHeight, r, r, white);
+         } else {
+@@ -390,6 +390,15 @@ public class KeyboardView extends View {
+         return STYLE_N9.equals(mColors.getThemeStyle());
+     }
+ 
++    private helium314.keyboard.latin.common.N9Theme n9Theme() {
++        return ((helium314.keyboard.latin.common.N9Colors) mColors).getTheme();
++    }
++
++    /** Comma and full stop count as functional keys, but look like letters in the N9 style. */
++    private static boolean isN9Grey(@NonNull final Key key) {
++        return key.hasFunctionalBackground() && key.getCode() <= Constants.CODE_SPACE;
++    }
++
+     /** The shift key of the N9 style while caps lock is on. */
+     private boolean isN9ShiftLocked(@NonNull final Key key) {
+         final Keyboard keyboard = getKeyboard();
+@@ -477,6 +486,8 @@ public class KeyboardView extends View {
+                     paint.setColor(mColors.get(ColorType.EMOJI_KEY_TEXT));
+                 else if (this instanceof PopupKeysKeyboardView)
+                     paint.setColor(mColors.get(ColorType.POPUP_KEY_TEXT));
++                else if (isN9())
++                    paint.setColor(mColors.get(isN9Grey(key) ? ColorType.FUNCTIONAL_KEY_TEXT : ColorType.KEY_TEXT));
+                 else
+                     paint.setColor(key.selectTextColor(params));
+                 // Set a drop shadow for the text if the shadow radius is positive value.
+@@ -491,7 +502,7 @@ public class KeyboardView extends View {
+                 paint.clearShadowLayer();
+             }
+             blendAlpha(paint, params.mAnimAlpha);
+-            if (isN9() && key.isEnabled() && !StringUtilsKt.isEmoji(label)) {
++            if (isN9() && key.isEnabled() && !n9Theme().isLight() && !StringUtilsKt.isEmoji(label)) {
+                 drawLitLabel(canvas, paint, label, labelX, labelBaseline, keyHeight);
+             } else {
+                 canvas.drawText(label, 0, label.length(), labelX, labelBaseline, paint);
+@@ -685,8 +696,9 @@ public class KeyboardView extends View {
+ 
+     private void setKeyIconColor(Key key, Drawable icon, Keyboard keyboard) {
+         if (isN9ShiftLocked(key)) {
+-            icon.setColorFilter(new android.graphics.PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN));
+-        } else if (key.hasActionKeyBackground()) {
++            icon.setColorFilter(new android.graphics.PorterDuffColorFilter(
++                    n9Theme().isLight() ? Color.WHITE : Color.BLACK, PorterDuff.Mode.SRC_IN));
++        } else if (key.hasActionKeyBackground() || isN9() && isN9Grey(key)) {
+             mColors.setColor(icon, ColorType.ACTION_KEY_ICON);
+         } else if (key.isShift() && keyboard != null) {
+             if (keyboard.mId.getElement().isAlphabetShifted())
+diff --git a/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt b/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt
+index 992f2b8..9a18263 100644
+--- a/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt
++++ b/app/src/main/java/helium314/keyboard/latin/common/N9Colors.kt
+@@ -11,80 +11,57 @@ import android.graphics.PorterDuffColorFilter
+ import android.graphics.drawable.Drawable
+ import android.view.View
+ import android.widget.ImageView
++import androidx.core.graphics.ColorUtils
+ import androidx.core.graphics.drawable.toBitmap
+ import androidx.core.graphics.drawable.toDrawable
+ import helium314.keyboard.keyboard.KeyboardTheme
+ import helium314.keyboard.latin.R
+ import helium314.keyboard.latin.common.ColorType.*
+ 
+-/**
+- * Etesian: the Nokia N9's keyboard. Its keys are lit (a gradient and a rim), so they are drawables of their own
+- * (btn_keyboard_*_n9) that are shown as they are, where the other styles tint one plain shape. The strip above the
+- * keys is white with dark words, everything else light on black.
+- */
+-class N9Colors(context: Context, private var picture: Drawable? = null) : Colors {
++/** Etesian: the colours of the N9 style, from the [theme] that is chosen. Keys and background draw themselves. */
++class N9Colors(private val context: Context, val theme: N9Theme, private var picture: Drawable? = null) : Colors {
+     override val themeStyle = KeyboardTheme.STYLE_N9
+     override val hasKeyBorders = true
+ 
+-    private val accent = context.getColor(R.color.highlight_color_n9)
+-    private val background = context.getColor(R.color.keyboard_background_n9)
+-    private val strip = context.getColor(R.color.suggestion_strip_background_n9)
+-    private val word = context.getColor(R.color.suggested_word_color_n9)
+-    private val typed = context.getColor(R.color.typed_word_color_n9)
+-    private val panel = context.getColor(R.color.more_keys_background_n9)
+-    private val functional = context.getColor(R.color.key_functional_background_bottom_n9)
+-    private val key = context.getColor(R.color.key_background_bottom_n9)
+-    private val stripPressed = 0xFFDDDDDD.toInt()
++    private val text = theme.text
++    private val words = theme.stripText
++    private val stripPressed = ColorUtils.setAlphaComponent(words, 0x28)
++    private val page = theme.page.last()
+     private var pictureReady = false
+ 
+     override fun get(color: ColorType): Int = when (color) {
+-        TOOL_BAR_KEY_ENABLED_BACKGROUND, EMOJI_CATEGORY_SELECTED, CLIPBOARD_PIN, GESTURE_TRAIL -> accent
+-        STRIP_BACKGROUND -> strip
++        TOOL_BAR_KEY_ENABLED_BACKGROUND, EMOJI_CATEGORY_SELECTED, CLIPBOARD_PIN, GESTURE_TRAIL -> theme.accent
++        STRIP_BACKGROUND -> theme.strip
+         TOOL_BAR_EXPAND_KEY_BACKGROUND, CLIPBOARD_SUGGESTION_BACKGROUND -> stripPressed
+-        SUGGESTION_AUTO_CORRECT -> Color.BLACK
+-        SUGGESTION_TYPED_WORD, SUGGESTION_VALID_WORD, TOOL_BAR_KEY, TOOL_BAR_EXPAND_KEY, REMOVE_SUGGESTION_ICON,
+-            CLIPBOARD_SUGGESTION_ICON -> typed
+-        SUGGESTED_WORD -> word
+-        KEY_HINT_TEXT, SPACE_BAR_TEXT -> 0x80FFFFFF.toInt()
+-        KEY_BACKGROUND, SPACE_BAR_BACKGROUND -> key
+-        FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND, EMOJI_SEARCH_BACKGROUND, ACTION_KEY_POPUP_KEYS_BACKGROUND -> functional
++        SUGGESTION_AUTO_CORRECT, SUGGESTION_TYPED_WORD, SUGGESTION_VALID_WORD, TOOL_BAR_KEY, TOOL_BAR_EXPAND_KEY,
++            REMOVE_SUGGESTION_ICON, CLIPBOARD_SUGGESTION_ICON -> words
++        SUGGESTED_WORD -> ColorUtils.setAlphaComponent(words, 0xCC)
++        KEY_HINT_TEXT, SPACE_BAR_TEXT -> ColorUtils.setAlphaComponent(text, 0x80)
++        KEY_BACKGROUND, SPACE_BAR_BACKGROUND -> theme.key.bottom
++        FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND, EMOJI_SEARCH_BACKGROUND, ACTION_KEY_POPUP_KEYS_BACKGROUND -> theme.functional.bottom
+         AUTOFILL_BACKGROUND_CHIP, GESTURE_PREVIEW, KEY_PREVIEW_BACKGROUND, POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND,
+-            MORE_SUGGESTIONS_WORD_BACKGROUND -> panel
+-        MAIN_BACKGROUND, NAVIGATION_BAR -> background
+-        ACTION_KEY_ICON, EMOJI_CATEGORY, EMOJI_KEY_TEXT, EMOJI_SEARCH_TEXT, FUNCTIONAL_KEY_TEXT, KEY_ICON, KEY_TEXT,
+-            KEY_PREVIEW_TEXT, MORE_SUGGESTIONS_HINT, POPUP_KEY_TEXT, POPUP_KEY_ICON, SHIFT_KEY_ICON,
+-            ONE_HANDED_MODE_BUTTON -> Color.WHITE
++            MORE_SUGGESTIONS_WORD_BACKGROUND -> theme.panel
++        MAIN_BACKGROUND, NAVIGATION_BAR -> if (theme.live) theme.page[0] else page
++        ACTION_KEY_ICON, FUNCTIONAL_KEY_TEXT -> theme.functionalText
++        EMOJI_CATEGORY, EMOJI_KEY_TEXT, EMOJI_SEARCH_TEXT, KEY_ICON, KEY_TEXT, KEY_PREVIEW_TEXT, MORE_SUGGESTIONS_HINT,
++            POPUP_KEY_TEXT, POPUP_KEY_ICON, SHIFT_KEY_ICON, ONE_HANDED_MODE_BUTTON -> text
+     }
+ 
+-    /** Whether [color] is drawn by an N9 drawable that has its own colours. */
+-    private fun isLit(color: ColorType) = when (color) {
+-        KEY_BACKGROUND, FUNCTIONAL_KEY_BACKGROUND, SPACE_BAR_BACKGROUND, ACTION_KEY_BACKGROUND, POPUP_KEYS_BACKGROUND,
+-            ACTION_KEY_POPUP_KEYS_BACKGROUND, KEY_PREVIEW_BACKGROUND -> true
+-        else -> false
++    private fun key(color: ColorType): Drawable? = when (color) {
++        FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND, ACTION_KEY_POPUP_KEYS_BACKGROUND -> N9KeyDrawable(context, theme.functional, theme.glass)
++        KEY_BACKGROUND, SPACE_BAR_BACKGROUND, POPUP_KEYS_BACKGROUND -> N9KeyDrawable(context, theme.key, theme.glass)
++        else -> null
+     }
+ 
+-    override fun selectAndColorDrawable(attr: TypedArray, color: ColorType): Drawable {
+-        val which = when (color) {
+-            FUNCTIONAL_KEY_BACKGROUND, ACTION_KEY_BACKGROUND -> R.styleable.KeyboardView_functionalKeyBackground
+-            SPACE_BAR_BACKGROUND -> R.styleable.KeyboardView_spacebarBackground
+-            else -> R.styleable.KeyboardView_keyBackground
+-        }
+-        val drawable = (attr.getDrawable(which) ?: attr.getDrawable(R.styleable.KeyboardView_keyBackground)!!).mutate()
+-        setColor(drawable, color)
+-        return drawable
+-    }
++    override fun selectAndColorDrawable(attr: TypedArray, color: ColorType): Drawable =
++        key(color) ?: attr.getDrawable(R.styleable.KeyboardView_keyBackground)!!.mutate().also { setColor(it, color) }
+ 
+     override fun setColor(drawable: Drawable, color: ColorType) {
+         when (color) {
+-            STRIP_BACKGROUND -> states(drawable, android.R.attr.state_pressed, stripPressed, strip)
+-            MORE_SUGGESTIONS_WORD_BACKGROUND -> states(drawable, android.R.attr.state_pressed, functional, panel)
+-            TOOL_BAR_KEY -> states(drawable, android.R.attr.state_activated, typed, 0xFFAAAAAA.toInt()) // activated: can be used
+-            else -> if (isLit(color)) {
+-                drawable.setTintList(null)
+-                drawable.clearColorFilter()
+-            } else {
+-                drawable.colorFilter = filter(get(color))
+-            }
++            STRIP_BACKGROUND -> states(drawable, android.R.attr.state_pressed, stripPressed, theme.strip)
++            MORE_SUGGESTIONS_WORD_BACKGROUND -> states(drawable, android.R.attr.state_pressed, theme.accent, theme.panel)
++            TOOL_BAR_KEY -> states(drawable, android.R.attr.state_activated, words, ColorUtils.setAlphaComponent(words, 0x60)) // activated: can be used
++            else -> drawable.colorFilter = filter(get(color))
+         }
+     }
+ 
+@@ -103,16 +80,20 @@ class N9Colors(context: Context, private var picture: Drawable? = null) : Colors
+     override fun setBackground(view: View, color: ColorType) {
+         if (view.background == null) view.setBackgroundColor(Color.WHITE) // white, for the filters to work on
+         val behind = picture
+-        if (color == MAIN_BACKGROUND && behind != null) {
+-            if (!pictureReady) {
+-                picture = behind.toBitmap(view.width, view.height).toDrawable(view.context.resources)
+-                pictureReady = true
++        when (color) {
++            MAIN_BACKGROUND -> {
++                if (behind != null && !pictureReady) {
++                    picture = behind.toBitmap(view.width, view.height).toDrawable(view.context.resources)
++                    pictureReady = true
++                }
++                view.background = picture ?: theme.background(context)
+             }
+-            view.background = picture
+-        } else if (color == ONE_HANDED_MODE_BUTTON) {
+-            view.background.colorFilter = filter(background)
+-        } else {
+-            setColor(view.background, color)
++            KEY_BACKGROUND, FUNCTIONAL_KEY_BACKGROUND, SPACE_BAR_BACKGROUND -> view.background = key(color)
++            // these have a shape of their own, in the N9's colour: only the colour is replaced
++            KEY_PREVIEW_BACKGROUND, POPUP_KEYS_BACKGROUND ->
++                view.background.colorFilter = PorterDuffColorFilter(theme.panel, PorterDuff.Mode.SRC_IN)
++            ONE_HANDED_MODE_BUTTON -> view.setBackgroundColor(Color.TRANSPARENT)
++            else -> setColor(view.background, color)
+         }
+     }
+ }
+diff --git a/app/src/main/java/helium314/keyboard/latin/common/N9Theme.kt b/app/src/main/java/helium314/keyboard/latin/common/N9Theme.kt
+new file mode 100644
+index 0000000..3b17f15
+--- /dev/null
++++ b/app/src/main/java/helium314/keyboard/latin/common/N9Theme.kt
+@@ -0,0 +1,201 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package helium314.keyboard.latin.common
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.content.SharedPreferences
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.ColorFilter
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.PixelFormat
++import android.graphics.RadialGradient
++import android.graphics.Shader
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
++import android.os.PowerManager
++import android.os.SystemClock
++import androidx.annotation.StringRes
++import androidx.core.graphics.ColorUtils
++import helium314.keyboard.latin.R
++import kotlin.math.PI
++import kotlin.math.max
++import kotlin.math.sin
++
++/**
++ * Etesian: the themes of the N9 style. A theme is the colours the keyboard is drawn with ([N9Colors], [N9KeyDrawable]);
++ * the shape of the keys and their light stay the same.
++ * [page] is the background from top to bottom, or what drifts over it when the theme is [live].
++ */
++class N9Theme(
++    val id: String, @StringRes val title: Int, val page: IntArray, val key: Lit, val functional: Lit, val text: Int, val accent: Int,
++    val strip: Int = Color.TRANSPARENT, val stripText: Int = text, val glass: Boolean = false, val live: Boolean = false,
++) {
++    /** A key's colours: its upper edge, and its face from top to bottom; then the same while it is pressed. */
++    class Lit(val rim: Int, val top: Int, val bottom: Int, val pressedRim: Int, val pressedTop: Int, val pressedBottom: Int)
++
++    val isLight = ColorUtils.calculateLuminance(text) < .5
++    /** On the grey keys, which are dark in some light themes. */
++    val functionalText = if (isLight && ColorUtils.calculateLuminance(functional.bottom or OPAQUE) < .3 && !glass) Color.WHITE else text
++    /** Popups and what else lies over the keys: never see-through. */
++    val panel = if (id == "n9") 0xFF2A2A2A.toInt() else ColorUtils.blendARGB(page.last() or OPAQUE, if (isLight) Color.WHITE else 0xFF6A6A6A.toInt(), .4f)
++
++    fun background(context: Context): Drawable =
++        if (live) N9LiveBackground(context, page)
++        else GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, if (page.size > 1) page else intArrayOf(page[0], page[0]))
++
++    companion object {
++        const val PREF = "etesian_theme"
++        const val PREF_NIGHT = "etesian_theme_night" // empty: the same as by day
++        const val DEFAULT = "n9"
++        private const val OPAQUE = 0xFF000000.toInt()
++
++        private fun lit(c: Long): Lit {
++            val k = c.toInt()
++            fun light(by: Float) = ColorUtils.blendARGB(k, Color.WHITE, by)
++            fun dark(by: Float) = ColorUtils.blendARGB(k, Color.BLACK, by)
++            return Lit(light(.32f), light(.13f), dark(.06f), dark(.4f), dark(.3f), dark(.14f))
++        }
++        private fun pane(face: Int, over: Float): Lit {
++            fun a(by: Float) = ColorUtils.setAlphaComponent(face, (255 * by).toInt().coerceAtMost(255))
++            return Lit(a(over + .5f), a(over + .1f), a(over * .7f), a(over + .7f), a(over + .4f), a(over + .3f))
++        }
++        private fun colours(vararg c: Long) = IntArray(c.size) { c[it].toInt() }
++
++        private fun solid(id: String, title: Int, page: IntArray, key: Long, functional: Long, text: Long, accent: Long) =
++            N9Theme(id, title, page, lit(key), lit(functional), text.toInt(), accent.toInt())
++        private fun live(id: String, title: Int, accent: Long, vararg page: Long) =
++            N9Theme(id, title, colours(*page), pane(Color.WHITE, .13f), pane(Color.WHITE, .25f), Color.WHITE, accent.toInt(), glass = true, live = true)
++
++        val all = listOf(
++            N9Theme(DEFAULT, R.string.n9_theme_n9, colours(0xFF000000),
++                N9Theme.Lit(0xFF484848.toInt(), 0xFF333333.toInt(), 0xFF141414.toInt(), 0xFF050505.toInt(), 0xFF0B0B0B.toInt(), 0xFF1A1A1A.toInt()),
++                N9Theme.Lit(0xFF707070.toInt(), 0xFF5C5C5C.toInt(), 0xFF3B3B3B.toInt(), 0xFF151515.toInt(), 0xFF1F1F1F.toInt(), 0xFF303030.toInt()),
++                Color.WHITE, 0xFFF26B1D.toInt(), strip = Color.WHITE, stripText = 0xFF333333.toInt()),
++            solid("light", R.string.n9_theme_light, colours(0xFFE2E4E8, 0xFFD3D6DB), 0xFFF7F8FA, 0xFFBCC1C9, 0xFF1C1E21, 0xFF1885DE),
++            solid("dark", R.string.n9_theme_dark, colours(0xFF24272B, 0xFF1B1D20), 0xFF3A3E44, 0xFF2C3035, 0xFFF1F3F4, 0xFF5AA9F0),
++            N9Theme("amoled", R.string.n9_theme_amoled, colours(0xFF000000), Lit(0xFF2B2B2B.toInt(), OPAQUE, OPAQUE, 0xFF555555.toInt(), 0xFF333333.toInt(), 0xFF333333.toInt()),
++                Lit(0xFF444444.toInt(), 0xFF101010.toInt(), 0xFF101010.toInt(), 0xFF666666.toInt(), 0xFF404040.toInt(), 0xFF404040.toInt()), 0xFFE8E8E8.toInt(), 0xFF5AA9F0.toInt()),
++            N9Theme("glass", R.string.n9_theme_glass, colours(0xFFCFE3F8, 0xFFE4DDF6, 0xFFF6DCE6), pane(Color.WHITE, .5f), pane(Color.WHITE, .26f),
++                0xFF20242C.toInt(), 0xFF2F7DE1.toInt(), glass = true),
++            N9Theme("glass_dark", R.string.n9_theme_glass_dark, colours(0xFF3B4A66, 0xFF3A3558, 0xFF1F2238), pane(Color.WHITE, .12f), pane(Color.WHITE, .24f),
++                Color.WHITE, 0xFF8FC1FF.toInt(), glass = true),
++            solid("sea", R.string.n9_theme_sea, colours(0xFF0E5A8A, 0xFF083A63), 0xFF1F7DB5, 0xFF11517F, 0xFFFFFFFF, 0xFFFFC857),
++            solid("island", R.string.n9_theme_island, colours(0xFFF4F7FB, 0xFFDDE8F4), 0xFFFFFFFF, 0xFF1F5FBF, 0xFF123E82, 0xFF1F5FBF),
++            solid("olive", R.string.n9_theme_olive, colours(0xFF3F4A2A, 0xFF2B331C), 0xFF66753F, 0xFF4A5730, 0xFFF7F6E4, 0xFFE0C25A),
++            solid("terracotta", R.string.n9_theme_terracotta, colours(0xFF8C3F27, 0xFF66291A), 0xFFC4633F, 0xFF97462D, 0xFFFFF6EE, 0xFFFFD08A),
++            solid("bougainvillea", R.string.n9_theme_bougainvillea, colours(0xFF8A1657, 0xFF5C0D43), 0xFFC72F7E, 0xFF961B62, 0xFFFFFFFF, 0xFFFFC2DE),
++            solid("lavender", R.string.n9_theme_lavender, colours(0xFFE6E0F5, 0xFFD6CDEE), 0xFFF8F5FF, 0xFFBDB0E0, 0xFF35295C, 0xFF7B5FCF),
++            solid("mint", R.string.n9_theme_mint, colours(0xFFD9F1E7, 0xFFC4E6D8), 0xFFF5FFFB, 0xFFA4D6C2, 0xFF15443A, 0xFF1E9C7C),
++            solid("sunset", R.string.n9_theme_sunset, colours(0xFF5B2A86, 0xFFC2416B, 0xFFF08A4B), 0xFF7A3D7F, 0xFF4F2768, 0xFFFFFFFF, 0xFFFFD166),
++            live("live_aurora", R.string.n9_theme_live_aurora, 0xFF7CF5C4, 0xFF071A2E, 0xFF12B886, 0xFF1C7ED6, 0xFF7048E8, 0xFF0CA678),
++            live("live_sea", R.string.n9_theme_live_sea, 0xFFA5F3FC, 0xFF04304F, 0xFF0B7FAB, 0xFF13B5B1, 0xFF0A5C9E, 0xFF3AA6D0),
++            live("live_dusk", R.string.n9_theme_live_dusk, 0xFFFFD166, 0xFF3A1250, 0xFFE8505B, 0xFFF39A3C, 0xFF9B3FA6, 0xFFD6447F),
++            live("live_lava", R.string.n9_theme_live_lava, 0xFFFFC078, 0xFF1C0404, 0xFFD9480F, 0xFFC92A2A, 0xFF7A1010, 0xFFE67700),
++            live("live_rainbow", R.string.n9_theme_live_rainbow, 0xFFFFFFFF, 0xFF1A1030, 0xFFE03131, 0xFFE8890C, 0xFF2F9E44, 0xFF1C7ED6, 0xFF9C36B5),
++        )
++        fun of(id: String?) = all.firstOrNull { it.id == id } ?: all.first()
++        @JvmStatic fun chosen(prefs: SharedPreferences, night: Boolean): N9Theme {
++            val atNight = if (night) prefs.getString(PREF_NIGHT, "") else ""
++            return of(if (atNight.isNullOrEmpty()) prefs.getString(PREF, DEFAULT) else atNight)
++        }
++    }
++}
++
++/** One key of an [N9Theme], lit from above; pressed, it sinks. Drawn once for each key, so what it needs is kept. */
++class N9KeyDrawable(context: Context, private val lit: N9Theme.Lit, private val glass: Boolean, small: Float = 1f) : Drawable() {
++    private val dp = context.resources.displayMetrics.density * small
++    private val size = (44 * dp).toInt()
++    private val face = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val rim = Paint(Paint.ANTI_ALIAS_FLAG)
++    private var height = -1
++    private var shadedPressed = false
++    private var pressed = false
++
++    override fun isStateful() = true
++    override fun onStateChange(state: IntArray): Boolean {
++        val now = android.R.attr.state_pressed in state
++        if (now == pressed) return false
++        pressed = now
++        invalidateSelf()
++        return true
++    }
++    override fun draw(canvas: Canvas) {
++        val b = bounds
++        if (b.isEmpty) return
++        if (b.height() != height || pressed != shadedPressed) {
++            height = b.height(); shadedPressed = pressed
++            val h = height.toFloat()
++            face.shader = LinearGradient(0f, 0f, 0f, h * .72f, if (pressed) lit.pressedTop else lit.top, if (pressed) lit.pressedBottom else lit.bottom, Shader.TileMode.CLAMP)
++            val edge = if (pressed) lit.pressedRim else lit.rim
++            if (glass) {
++                rim.style = Paint.Style.STROKE; rim.strokeWidth = dp
++                rim.shader = LinearGradient(0f, 0f, 0f, h, edge, ColorUtils.setAlphaComponent(edge, Color.alpha(edge) / 5), Shader.TileMode.CLAMP)
++            } else rim.color = edge
++        }
++        canvas.save()
++        canvas.translate(b.left.toFloat(), b.top.toFloat())
++        val w = b.width().toFloat(); val h = b.height().toFloat()
++        if (glass) {
++            val r = 8 * dp; val i = dp / 2
++            canvas.drawRoundRect(0f, 0f, w, h, r, r, face)
++            canvas.drawRoundRect(i, i, w - i, h - i, r - i, r - i, rim)
++        } else {
++            val r = 5 * dp
++            canvas.drawRoundRect(0f, 0f, w, h, r, r, rim)
++            canvas.drawRoundRect(0f, 1.5f * dp, w, h, r, r, face)
++        }
++        canvas.restore()
++    }
++    override fun getIntrinsicWidth() = size
++    override fun getIntrinsicHeight() = size
++    override fun setAlpha(alpha: Int) { }
++    override fun setColorFilter(colorFilter: ColorFilter?) { }
++    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
++}
++
++/**
++ * Clouds of colour that drift slowly into each other. They move only while they are seen, and stand still when the
++ * phone saves its battery or has animations off.
++ */
++class N9LiveBackground(context: Context, private val colours: IntArray) : Drawable() {
++    private val power = context.getSystemService(PowerManager::class.java)
++    private val clouds = colours.drop(1).map { c ->
++        Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            shader = RadialGradient(0f, 0f, 1f, intArrayOf(c, ColorUtils.setAlphaComponent(c, 150), ColorUtils.setAlphaComponent(c, 0)), floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
++        }
++    }
++    private val next = Runnable { invalidateSelf() }
++
++    override fun draw(canvas: Canvas) {
++        val b = bounds
++        val t = SystemClock.uptimeMillis() / 1000.0
++        canvas.save()
++        canvas.clipRect(b)
++        canvas.drawColor(colours[0])
++        val r = max(b.width(), b.height()) * .55f
++        clouds.forEachIndexed { i, paint ->
++            val turn = 2 * PI * i / clouds.size
++            val x = b.left + b.width() * (.5 + .5 * sin(t * (.17 + .035 * i) + turn))
++            val y = b.top + b.height() * (.5 + .55 * sin(t * (.23 - .03 * i) + turn * 1.7 + 1))
++            canvas.save()
++            canvas.translate(x.toFloat(), y.toFloat())
++            canvas.scale(r, r * .8f)
++            canvas.drawCircle(0f, 0f, 1f, paint)
++            canvas.restore()
++        }
++        canvas.restore()
++        unscheduleSelf(next)
++        if (isVisible && ValueAnimator.areAnimatorsEnabled() && !power.isPowerSaveMode)
++            scheduleSelf(next, SystemClock.uptimeMillis() + 50)
++    }
++    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
++        val changed = super.setVisible(visible, restart)
++        if (!visible) unscheduleSelf(next) else if (changed) invalidateSelf()
++        return changed
++    }
++    override fun setAlpha(alpha: Int) { }
++    override fun setColorFilter(colorFilter: ColorFilter?) { }
++    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
++}
+diff --git a/app/src/main/java/helium314/keyboard/settings/preferences/N9ThemePreference.kt b/app/src/main/java/helium314/keyboard/settings/preferences/N9ThemePreference.kt
+new file mode 100644
+index 0000000..4e195d5
+--- /dev/null
++++ b/app/src/main/java/helium314/keyboard/settings/preferences/N9ThemePreference.kt
+@@ -0,0 +1,131 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package helium314.keyboard.settings.preferences
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Outline
++import android.graphics.Paint
++import android.view.View
++import android.view.ViewOutlineProvider
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.grid.GridCells
++import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
++import androidx.compose.foundation.lazy.grid.items
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import androidx.core.content.edit
++import helium314.keyboard.keyboard.KeyboardSwitcher
++import helium314.keyboard.latin.R
++import helium314.keyboard.latin.common.N9KeyDrawable
++import helium314.keyboard.latin.common.N9Theme
++import helium314.keyboard.latin.utils.prefs
++import helium314.keyboard.settings.Setting
++import helium314.keyboard.settings.dialogs.ThreeButtonAlertDialog
++
++/** Etesian: a theme of the N9 style, chosen from small pictures of the keyboard. */
++@Composable
++fun N9ThemePreference(setting: Setting, default: String) {
++    val prefs = LocalContext.current.prefs()
++    var show by rememberSaveable { mutableStateOf(false) }
++    var chosen by rememberSaveable { mutableStateOf(prefs.getString(setting.key, default)!!) }
++    fun choose(id: String) {
++        chosen = id
++        prefs.edit { putString(setting.key, id) }
++        KeyboardSwitcher.getInstance().setThemeNeedsReload()
++        show = false
++    }
++    val same = stringResource(R.string.n9_theme_night_same)
++    Preference(
++        name = setting.title,
++        description = if (chosen.isEmpty()) same else stringResource(N9Theme.of(chosen).title),
++        onClick = { show = true }
++    )
++    if (show) ThreeButtonAlertDialog(
++        onDismissRequest = { show = false },
++        onConfirmed = { },
++        confirmButtonText = null,
++        neutralButtonText = if (default.isEmpty()) same else null,
++        onNeutral = { choose("") },
++        title = { Text(setting.title) },
++        content = {
++            LazyVerticalGrid(GridCells.Adaptive(130.dp), Modifier.heightIn(max = 520.dp),
++                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
++            ) {
++                items(N9Theme.all, key = { it.id }) { theme ->
++                    Column(Modifier.clickable { choose(theme.id) }) {
++                        AndroidView(
++                            { ThemePicture(it, theme) },
++                            Modifier.fillMaxWidth().aspectRatio(1.5f)
++                                .border(3.dp, if (theme.id == chosen) MaterialTheme.colorScheme.primary else Color.Transparent, MaterialTheme.shapes.small)
++                                .padding(4.dp)
++                        )
++                        Text(stringResource(theme.title), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyMedium)
++                    }
++                }
++            }
++        }
++    )
++}
++
++/** The keyboard in small: the strip and four rows of keys. A live theme moves here too. */
++private class ThemePicture(context: Context, private val theme: N9Theme) : View(context) {
++    private val dp = resources.displayMetrics.density
++    private val key = N9KeyDrawable(context, theme.key, theme.glass, .55f)
++    private val functional = N9KeyDrawable(context, theme.functional, theme.glass, .55f)
++    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
++
++    init {
++        background = theme.background(context)
++        clipToOutline = true
++        outlineProvider = object : ViewOutlineProvider() {
++            override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 9 * dp)
++        }
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        val strip = height * .16f
++        paint.color = theme.strip
++        canvas.drawRect(0f, 0f, width.toFloat(), strip, paint)
++        paint.color = theme.stripText
++        for (i in 0..2) canvas.drawRoundRect(width * (.1f + .3f * i), strip * .42f, width * (.28f + .3f * i), strip * .6f, dp, dp, paint)
++        val gap = 1.6f * dp
++        val row = (height - strip - gap) / 4
++        val w = (width - gap) / 10
++        for (r in 0..3) {
++            val y = strip + gap + r * row
++            fun one(from: Float, to: Float, grey: Boolean, letter: Boolean = !grey) {
++                val d = if (grey) functional else key
++                d.setBounds((gap + from * w).toInt(), y.toInt(), (to * w).toInt(), (y + row - gap).toInt())
++                d.draw(canvas)
++                if (letter) {
++                    paint.color = theme.text
++                    canvas.drawCircle(d.bounds.exactCenterX(), d.bounds.exactCenterY(), 1.7f * dp, paint)
++                }
++            }
++            when (r) {
++                0 -> for (i in 0..9) one(i.toFloat(), i + 1f, false)
++                1 -> for (i in 0..8) one(i + .5f, i + 1.5f, false)
++                2 -> { one(0f, 1.5f, true); for (i in 0..6) one(i + 1.5f, i + 2.5f, false); one(8.5f, 10f, true) }
++                else -> { one(0f, 1.5f, true); one(1.5f, 2.5f, false); one(2.5f, 7.5f, false, false); one(7.5f, 8.5f, false); one(8.5f, 10f, true) }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt b/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
+index 1ac6b78..d40130a 100644
+--- a/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
++++ b/app/src/main/java/helium314/keyboard/settings/screens/AppearanceScreen.kt
+@@ -39,7 +39,9 @@ import helium314.keyboard.settings.initPreview
+ import helium314.keyboard.settings.preferences.BackgroundImagePref
+ import helium314.keyboard.settings.preferences.CustomFontPreference
+ import helium314.keyboard.settings.preferences.KeyboardScalePreference
++import helium314.keyboard.settings.preferences.N9ThemePreference
+ import helium314.keyboard.settings.preferences.TextInputPreference
++import helium314.keyboard.latin.common.N9Theme
+ import helium314.keyboard.latin.utils.previewDark
+ import androidx.core.content.edit
+ import helium314.keyboard.latin.settings.Settings
+@@ -60,12 +62,14 @@ fun AppearanceScreen(
+     val n9 = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE) == KeyboardTheme.STYLE_N9
+     val items = listOf(
+         R.string.settings_screen_theme,
++        if (n9) N9Theme.PREF else null,
++        if (n9 && dayNightMode) N9Theme.PREF_NIGHT else null,
+         Settings.PREF_THEME_STYLE,
+         Settings.PREF_ICON_STYLE,
+         if (n9) null else Settings.PREF_ACCENT_SHIFTED_ICON,
+         Settings.PREF_CUSTOM_ICON_NAMES,
+         if (n9) null else Settings.PREF_THEME_KEY_BORDERS,
+-        if (!n9 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+             Settings.PREF_THEME_DAY_NIGHT else null,
+         if (n9) null else Settings.PREF_THEME_COLORS,
+         if (dayNightMode && !n9) Settings.PREF_THEME_COLORS_NIGHT else null,
+@@ -105,6 +109,8 @@ fun AppearanceScreen(
+ }
+ 
+ fun createAppearanceSettings(context: Context) = listOf(
++    Setting(context, N9Theme.PREF, R.string.n9_theme) { N9ThemePreference(it, N9Theme.DEFAULT) },
++    Setting(context, N9Theme.PREF_NIGHT, R.string.n9_theme_night) { N9ThemePreference(it, "") },
+     Setting(context, Settings.PREF_THEME_STYLE, R.string.theme_style) { setting ->
+         val ctx = LocalContext.current
+         val prefs = ctx.prefs()
+diff --git a/app/src/main/res/values/donottranslate.xml b/app/src/main/res/values/donottranslate.xml
+index 3a410c1..b726f4c 100644
+--- a/app/src/main/res/values/donottranslate.xml
++++ b/app/src/main/res/values/donottranslate.xml
+@@ -75,6 +75,6 @@
+     <string name="etesian_settings_title" translatable="false">Keyboard</string>
+     <string name="etesian_spell_checker" translatable="false">Etesian spell checker</string>
+     <!-- App slogan-->
+-    <string name="app_slogan" translatable="false">100% FOSS keyboard, based on AOSP.</string>
++    <string name="app_slogan" translatable="false">HeliBoard, changed by Etesian</string>
+ 
+ </resources>
+diff --git a/app/src/main/res/values/strings-n9.xml b/app/src/main/res/values/strings-n9.xml
+new file mode 100644
+index 0000000..df31099
+--- /dev/null
++++ b/app/src/main/res/values/strings-n9.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-3.0-only. Etesian: the themes of the N9 style. -->
++<resources>
++    <string name="n9_theme">Theme</string>
++    <string name="n9_theme_night">Theme in dark mode</string>
++    <string name="n9_theme_night_same">The same as in light mode</string>
++    <string name="n9_theme_n9">N9</string>
++    <string name="n9_theme_light">Light</string>
++    <string name="n9_theme_dark">Dark</string>
++    <string name="n9_theme_amoled">AMOLED black</string>
++    <string name="n9_theme_glass">Glass</string>
++    <string name="n9_theme_glass_dark">Dark glass</string>
++    <string name="n9_theme_sea">Deep sea</string>
++    <string name="n9_theme_island">Island</string>
++    <string name="n9_theme_olive">Olive</string>
++    <string name="n9_theme_terracotta">Terracotta</string>
++    <string name="n9_theme_bougainvillea">Bougainvillea</string>
++    <string name="n9_theme_lavender">Lavender</string>
++    <string name="n9_theme_mint">Mint</string>
++    <string name="n9_theme_sunset">Sunset</string>
++    <string name="n9_theme_live_aurora">Aurora (live)</string>
++    <string name="n9_theme_live_sea">Waves (live)</string>
++    <string name="n9_theme_live_dusk">Dusk (live)</string>
++    <string name="n9_theme_live_lava">Lava (live)</string>
++    <string name="n9_theme_live_rainbow">Rainbow (live)</string>
++</resources>

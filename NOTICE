@@ -12,7 +12,7 @@ Under their own licences:
 - patches/: changes to HeliBoard, under its licence (GPL-3.0-only; parts Apache-2.0). The key drawings and colours of
   the N9 style come from Etesian's changes to LineageOS's keyboard (Apache-2.0);
 - the app that is built: GPL-3.0-only as a whole, with parts under Apache-2.0;
-- the app icon: HeliBoard's, CC BY-SA 4.0;
+- the app icon: Etesian's own, made by brand/icon.py;
 - the Gradle wrapper (gradlew, gradlew.bat, gradle/wrapper; Apache-2.0).
 
 HeliBoard is fetched at build time and is not stored here (upstream.lock names the commit).

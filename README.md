@@ -21,7 +21,9 @@ HeliBoard. Etesian Keyboard is not made or supported by the HeliBoard project: p
 - Key clicks are on, and the globe key shows when you use more than one language. Small hint letters on the keys are off.
   All of these are in the settings.
 - On Etesian phones, keys also click when released
-- The app's name
+- The app's name and icon, and the look of its settings
+- Nineteen themes: the N9's, light, dark, AMOLED black, glass, colours of the islands, and five live ones that move
+  while the keyboard is open. A theme of its own can be set for dark mode.
 
 ## Using it
 
